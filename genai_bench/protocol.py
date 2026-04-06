@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, conint
 
@@ -28,6 +28,30 @@ class UserChatRequest(UserRequest):
     )
     max_tokens: int | None = Field(
         ..., description="Number of maximum tokens expected in the generation."
+    )
+
+
+class UserConversationRequest(UserRequest):
+    """
+    A request carrying a full OpenAI-format conversation (messages array),
+    plus optional tools/tool_choice. Used for real-dataset (RD/RDC) benchmarking
+    where each JSONL line is a complete request.
+    """
+
+    messages: List[Dict[str, Any]] = Field(
+        ..., description="Full OpenAI-format messages array."
+    )
+    max_tokens: Optional[int] = Field(
+        None, description="Max tokens for the completion."
+    )
+    tools: Optional[List[Dict[str, Any]]] = Field(
+        None, description="OpenAI-format tool definitions."
+    )
+    tool_choice: Optional[Union[str, Dict[str, Any]]] = Field(
+        None, description="Tool choice directive (e.g. 'required', 'auto', or object)."
+    )
+    num_prefill_tokens: Optional[int] = Field(
+        None, description="Estimated prefill token count (may be None for real datasets)."
     )
 
 

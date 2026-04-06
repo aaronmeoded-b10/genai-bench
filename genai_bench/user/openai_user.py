@@ -15,6 +15,7 @@ from genai_bench.logging import init_logger
 from genai_bench.protocol import (
     UserChatRequest,
     UserChatResponse,
+    UserConversationRequest,
     UserEmbeddingRequest,
     UserImageChatRequest,
     UserResponse,
@@ -29,6 +30,7 @@ class OpenAIUser(BaseUser):
     supported_tasks = {
         "text-to-text": "chat",
         "image-text-to-text": "chat",
+        "conversation-to-text": "chat",
         "text-to-embeddings": "embeddings",
         # Future support can be added here
     }
@@ -53,6 +55,47 @@ class OpenAIUser(BaseUser):
     def chat(self):
         endpoint = "/v1/chat/completions"
         user_request = self.sample()
+
+        # Handle conversation requests (full messages + tools)
+        if isinstance(user_request, UserConversationRequest):
+            payload = {
+                "model": user_request.model,
+                "messages": user_request.messages,
+                "stream": not self.disable_streaming,
+                **user_request.additional_request_params,
+            }
+            if user_request.max_tokens is not None:
+                payload["max_tokens"] = user_request.max_tokens
+            if user_request.tools is not None:
+                payload["tools"] = user_request.tools
+            if user_request.tool_choice is not None:
+                payload["tool_choice"] = user_request.tool_choice
+            # Set temperature default if not in additional_request_params
+            payload.setdefault("temperature", 0.0)
+            # Only add stream_options if streaming is enabled
+            if not self.disable_streaming:
+                payload["stream_options"] = {"include_usage": True}
+            # Remove ignore_eos for non-vLLM/SGLang backends
+            if self.api_backend not in ["vllm", "sglang"]:
+                payload.pop("ignore_eos", None)
+
+            if self.disable_streaming:
+                self.send_request(
+                    False,
+                    endpoint,
+                    payload,
+                    self.parse_non_streaming_chat_response,
+                    user_request.num_prefill_tokens,
+                )
+            else:
+                self.send_request(
+                    True,
+                    endpoint,
+                    payload,
+                    self.parse_chat_response,
+                    user_request.num_prefill_tokens,
+                )
+            return
 
         if not isinstance(user_request, UserChatRequest):
             raise AttributeError(

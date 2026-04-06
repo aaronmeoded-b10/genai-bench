@@ -78,6 +78,7 @@ DEFAULT_SCENARIOS_BY_TASK = {
     "image-text-to-text": DEFAULT_SCENARIOS_FOR_VISION,
     "text-to-embeddings": DEFAULT_SCENARIOS_FOR_EMBEDDING,
     "image-to-embeddings": DEFAULT_SCENARIOS_FOR_VISION,
+    "conversation-to-text": ["dataset"],
     # add other tasks and default scenarios as needed
 }
 

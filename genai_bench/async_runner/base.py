@@ -17,6 +17,7 @@ from genai_bench.metrics.request_metrics_collector import RequestMetricsCollecto
 from genai_bench.protocol import (
     UserChatRequest,
     UserChatResponse,
+    UserConversationRequest,
     UserEmbeddingRequest,
     UserImageChatRequest,
     UserResponse,
@@ -166,7 +167,14 @@ class BaseAsyncRunner:
             )
 
         # Validate request type matches API backend expectations
-        if isinstance(req, (UserChatRequest, UserImageChatRequest)):
+        if isinstance(req, UserConversationRequest):
+            if not hasattr(req, "model") or not req.model:
+                raise ValueError("Conversation request missing required 'model' field")
+            if not hasattr(req, "messages") or not req.messages:
+                raise ValueError(
+                    "Conversation request missing required 'messages' field"
+                )
+        elif isinstance(req, (UserChatRequest, UserImageChatRequest)):
             if not hasattr(req, "model") or not req.model:
                 raise ValueError("Chat request missing required 'model' field")
             if not hasattr(req, "prompt") and not isinstance(req, UserImageChatRequest):
@@ -179,7 +187,8 @@ class BaseAsyncRunner:
         else:
             raise ValueError(
                 f"Unsupported request type: {type(req)}. "
-                f"Expected UserChatRequest, UserImageChatRequest, or UserEmbeddingRequest."
+                f"Expected UserChatRequest, UserImageChatRequest, "
+                f"UserConversationRequest, or UserEmbeddingRequest."
             )
 
         return req
@@ -240,7 +249,33 @@ class BaseAsyncRunner:
         """Send a request and return the response. Handles streaming for chat completions."""
         # Currently implement OpenAI-compatible endpoints for text chat and embeddings
         try:
-            if isinstance(req, (UserChatRequest, UserImageChatRequest)):
+            if isinstance(req, UserConversationRequest):
+                # Conversation request: send full messages + tools directly
+                endpoint = "/v1/chat/completions"
+                payload = {
+                    "model": req.model,
+                    "messages": req.messages,
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                    **{
+                        k: v
+                        for k, v in req.additional_request_params.items()
+                        if k not in {"stream"}
+                    },
+                }
+                if req.max_tokens is not None:
+                    payload["max_tokens"] = req.max_tokens
+                if req.tools is not None:
+                    payload["tools"] = req.tools
+                if req.tool_choice is not None:
+                    payload["tool_choice"] = req.tool_choice
+                payload.setdefault("temperature", 0.0)
+                # Remove ignore_eos for non-vLLM/SGLang backends
+                if self.api_backend not in ["vllm", "sglang"]:
+                    payload.pop("ignore_eos", None)
+                is_chat_request = True
+
+            elif isinstance(req, (UserChatRequest, UserImageChatRequest)):
                 endpoint = "/v1/chat/completions"
                 if isinstance(req, UserImageChatRequest):
                     text_content = [{"type": "text", "text": req.prompt}]  # type: ignore[attr-defined]
@@ -283,7 +318,17 @@ class BaseAsyncRunner:
                         if k not in {"stream"}
                     },
                 }
+                is_chat_request = True
 
+            elif isinstance(req, UserEmbeddingRequest):
+                is_chat_request = False
+
+            else:
+                return UserResponse(
+                    status_code=400, error_message="Unsupported request type"
+                )
+
+            if is_chat_request:
                 # For Baseten, api_base already includes the full endpoint path
                 # For other backends, append the endpoint to the base URL
                 if self.api_backend.lower() == "baseten":
@@ -466,7 +511,7 @@ class BaseAsyncRunner:
                 # Fallback: if server didn't return prompt_tokens in usage, derive from request
                 if num_prompt_tokens is None:
                     num_prompt_tokens = getattr(req, "num_prefill_tokens", None)
-                    if num_prompt_tokens is None:
+                    if num_prompt_tokens is None and hasattr(req, "prompt"):
                         num_prompt_tokens = self.sampler.get_token_length(
                             req.prompt, add_special_tokens=False
                         )
@@ -496,7 +541,8 @@ class BaseAsyncRunner:
                     network_tls_time=timing_ctx.tls_time if timing_ctx else None,
                 )
 
-            elif isinstance(req, UserEmbeddingRequest):
+            else:
+                # Embedding request
                 endpoint = "/v1/embeddings"
                 payload = {
                     "model": req.model,
@@ -561,10 +607,6 @@ class BaseAsyncRunner:
                         text = error_message_bytes.decode("utf-8")
                         return UserResponse(status_code=resp.status, error_message=text)
 
-            else:
-                return UserResponse(
-                    status_code=400, error_message="Unsupported request type"
-                )
         except aiohttp.ClientConnectionError as e:
             logger.error(f"❌ Connection error: {e}")
             return UserResponse(status_code=503, error_message=f"Connection error: {e}")

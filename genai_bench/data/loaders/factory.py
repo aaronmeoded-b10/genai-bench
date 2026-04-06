@@ -1,8 +1,9 @@
 """Factory for creating appropriate data loaders and loading data."""
 
-from typing import Any, List, Tuple, Union, cast
+from typing import Any, Dict, List, Tuple, Union, cast
 
 from genai_bench.data.config import DatasetConfig
+from genai_bench.data.loaders.conversation import ConversationDatasetLoader
 from genai_bench.data.loaders.image import ImageDatasetLoader
 from genai_bench.data.loaders.text import TextDatasetLoader
 from genai_bench.logging import init_logger
@@ -16,7 +17,7 @@ class DataLoaderFactory:
     @staticmethod
     def load_data_for_task(
         task: str, dataset_config: DatasetConfig
-    ) -> Union[List[str], List[Tuple[str, Any]]]:
+    ) -> Union[List[str], List[Tuple[str, Any]], List[Dict[str, Any]]]:
         """Load data for a specific task.
 
         Args:
@@ -28,7 +29,9 @@ class DataLoaderFactory:
         """
         input_modality, output_modality = task.split("-to-")
 
-        if input_modality == "text":
+        if input_modality == "conversation":
+            return DataLoaderFactory._load_conversation_data(dataset_config)
+        elif input_modality == "text":
             return DataLoaderFactory._load_text_data(dataset_config, output_modality)
         elif "image" in input_modality:
             return DataLoaderFactory._load_image_data(dataset_config)
@@ -47,6 +50,15 @@ class DataLoaderFactory:
         # TextDatasetLoader always returns List[str]
         text_data = cast(List[str], data)
         return text_data
+
+    @staticmethod
+    def _load_conversation_data(
+        dataset_config: DatasetConfig,
+    ) -> List[Dict[str, Any]]:
+        """Load conversation data from JSONL."""
+        loader = ConversationDatasetLoader(dataset_config)
+        data = loader.load_request()
+        return cast(List[Dict[str, Any]], data)
 
     @staticmethod
     def _load_image_data(

@@ -55,6 +55,7 @@ def api_options(func):
                 "text-to-rerank",
                 "image-text-to-text",
                 "image-to-embeddings",
+                "conversation-to-text",
             ],
             case_sensitive=False,
         ),

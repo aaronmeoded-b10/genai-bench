@@ -13,6 +13,7 @@ from genai_bench.logging import init_logger
 from genai_bench.protocol import (
     UserChatRequest,
     UserChatResponse,
+    UserConversationRequest,
     UserImageChatRequest,
     UserResponse,
 )
@@ -36,6 +37,47 @@ class BasetenUser(OpenAIUser):
     def chat(self):
         """Override chat method to support both OpenAI-compatible and prompt formats."""
         user_request = self.sample()
+
+        # Conversation requests are handled by the parent OpenAIUser.chat()
+        if isinstance(user_request, UserConversationRequest):
+            # Re-inject the request into the parent's chat flow
+            # We need to build the payload and send it ourselves since
+            # OpenAIUser.chat() calls self.sample() again
+            endpoint = ""  # Baseten uses full URL as api_base
+            payload = {
+                "model": user_request.model,
+                "messages": user_request.messages,
+                "stream": not self.disable_streaming,
+                **user_request.additional_request_params,
+            }
+            if user_request.max_tokens is not None:
+                payload["max_tokens"] = user_request.max_tokens
+            if user_request.tools is not None:
+                payload["tools"] = user_request.tools
+            if user_request.tool_choice is not None:
+                payload["tool_choice"] = user_request.tool_choice
+            payload.setdefault("temperature", 0.0)
+            payload.pop("ignore_eos", None)  # Baseten doesn't support ignore_eos
+            if not self.disable_streaming:
+                payload["stream_options"] = {"include_usage": True}
+
+            if self.disable_streaming:
+                self.send_request(
+                    False,
+                    endpoint,
+                    payload,
+                    self.parse_non_streaming_chat_response,
+                    user_request.num_prefill_tokens,
+                )
+            else:
+                self.send_request(
+                    True,
+                    endpoint,
+                    payload,
+                    self.parse_chat_response,
+                    user_request.num_prefill_tokens,
+                )
+            return
 
         if not isinstance(user_request, UserChatRequest):
             raise AttributeError(
